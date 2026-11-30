@@ -18,6 +18,11 @@ name: ci
 # Every run bills minutes on a private repo, Windows at twice the rate.
 on:
   workflow_dispatch:
+    inputs:
+      pane_stack_only:
+        description: Run only pane-stack navigation, search, and reordering tests
+        type: boolean
+        default: false
 
 # Cancel a superseded run when several commits are pushed back to back
 concurrency:
@@ -73,7 +78,12 @@ jobs:
       # is the build as well. --no-fail-fast because one crate's failure
       # should not hide the rest of the tree's.
       - name: Build and test
+        if: ${{ !inputs.pane_stack_only }}
         run: cargo test --workspace --no-fail-fast
+
+      - name: Test pane stacks
+        if: ${{ inputs.pane_stack_only }}
+        run: bash ci/test-pane-stacks.sh
 
   # Windows on arm64 builds natively on its own runner rather than cross
   # from x86_64, so the tests run on the arch they were built for. That
@@ -139,10 +149,16 @@ jobs:
       # release workflow uses. On arm64, ring compiles its C with clang,
       # which the runner image ships.
       - name: Build and test
+        if: ${{ !inputs.pane_stack_only }}
         shell: cmd
         run: |
           PATH C:\Strawberry\perl\bin;%PATH%
           cargo test --workspace --no-fail-fast
+
+      - name: Test pane stacks
+        if: ${{ inputs.pane_stack_only }}
+        shell: bash
+        run: PATH="/c/Strawberry/perl/bin:$PATH" bash ci/test-pane-stacks.sh
 
 # The wasm32 portability sentinel runs on the same events, from its own file:
 # see .github/workflows/wasm.yml.
