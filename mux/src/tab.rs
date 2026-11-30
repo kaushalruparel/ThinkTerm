@@ -152,6 +152,17 @@ impl PaneStack {
         self.active = self.panes.len().saturating_sub(1);
     }
 
+    fn reorder_pane(&mut self, source: PaneId, target: PaneId) {
+        let from = self.pane_index(source).expect("source is in this stack");
+        let to = self.pane_index(target).expect("target is in this stack");
+        let active = self.active_pane().expect("stack is not empty").pane_id();
+        let pane = self.panes.remove(from);
+        self.panes.insert(to, pane);
+        self.active = self
+            .pane_index(active)
+            .expect("active pane stays in its stack");
+    }
+
     /// `along_bottom`: whether the stack runs along the tree's bottom edge,
     /// where a frontend may let its panes take the room under the tree.
     fn resize(&self, size: TerminalSize, along_bottom: bool) -> anyhow::Result<()> {
@@ -3517,7 +3528,7 @@ impl TabInner {
             anyhow::bail!("cannot move pane {src_pane_id} onto itself");
         }
 
-        // Validation pass: locate both panes without mutating the tree.
+        // Locate both panes; a move within one stack only changes its order.
         let mut src_pane: Option<Arc<dyn Pane>> = None;
         let mut target_dims: Option<TerminalSize> = None;
         let mut target_found = false;
@@ -3539,6 +3550,7 @@ impl TabInner {
                         }
                     }
                     if has_src && has_target {
+                        stack.reorder_pane(src_pane_id, target_pane_id);
                         same_stack = true;
                     }
                 }
@@ -3558,7 +3570,8 @@ impl TabInner {
             anyhow::bail!("pane {target_pane_id} not found in tab");
         }
         if same_stack {
-            anyhow::bail!("panes {src_pane_id} and {target_pane_id} are already in the same stack");
+            Mux::try_get().map(|mux| mux.notify(MuxNotification::TabResized(self.id)));
+            return Ok(());
         }
 
         // The only fallible step happens before the tree is touched: if the
@@ -5816,26 +5829,102 @@ mod test {
     }
 
     #[test]
-    fn move_pane_to_stack_same_stack_bails() {
+    fn reorder_stack_inserts_without_changing_focus_or_zoom() {
         let _mux = install_mux();
         let size = test_size();
         let tab = Tab::new(&size);
         tab.assign_pane(&FakePane::new(1, size));
-        tab.add_pane_to_stack(1, FakePane::new(3, size)).unwrap();
+        for id in 2..=8 {
+            tab.add_pane_to_stack(1, FakePane::new(id, size)).unwrap();
+        }
+        tab.activate_pane_in_stack(4).unwrap();
+        tab.set_zoomed(true);
+        let order = || {
+            tab.pane_stack_tabs(1)
+                .iter()
+                .map(|p| p.pane_id)
+                .collect::<Vec<_>>()
+        };
 
-        assert!(tab.move_pane_to_stack(3, 1).is_err());
+        tab.move_pane_to_stack(8, 2).unwrap();
+        assert_eq!(order(), vec![1, 8, 2, 3, 4, 5, 6, 7]);
+        assert_eq!(tab.get_active_pane().unwrap().pane_id(), 4);
+        assert_eq!(tab.get_zoomed_pane().unwrap().pane_id(), 4);
+
+        // The saved/remote tree carries the changed order and active entry.
+        let inner = tab.inner.lock();
+        let root = pane_tree(
+            inner.pane.as_ref().unwrap(),
+            inner.id,
+            0,
+            None,
+            None,
+            "workspace",
+            0,
+            0,
+        );
+        drop(inner);
+        let restored = Tab::new(&size);
+        restored.sync_with_pane_tree(size, root, |entry| {
+            FakePane::new(entry.pane_id, entry.size)
+        });
+        assert_eq!(
+            restored
+                .pane_stack_tabs(1)
+                .iter()
+                .map(|p| p.pane_id)
+                .collect::<Vec<_>>(),
+            order()
+        );
+        assert_eq!(restored.get_active_pane().unwrap().pane_id(), 4);
+
+        tab.move_pane_to_stack(8, 7).unwrap();
+        assert_eq!(order(), vec![1, 2, 3, 4, 5, 6, 7, 8]);
+        tab.move_pane_to_stack(1, 8).unwrap();
+        assert_eq!(order(), vec![2, 3, 4, 5, 6, 7, 8, 1]);
+        tab.move_pane_to_stack(1, 2).unwrap();
+        assert_eq!(order(), vec![1, 2, 3, 4, 5, 6, 7, 8]);
+
         assert!(tab.move_pane_to_stack(1, 1).is_err());
         assert!(tab.move_pane_to_stack(99, 1).is_err());
         assert!(tab.move_pane_to_stack(1, 99).is_err());
+        assert_eq!(order(), vec![1, 2, 3, 4, 5, 6, 7, 8]);
+        assert_eq!(tab.get_active_pane().unwrap().pane_id(), 4);
+        assert_eq!(tab.get_zoomed_pane().unwrap().pane_id(), 4);
+        assert_eq!(tab.count_panes(), Some(8));
+    }
 
-        // Tree unchanged in every failure case
-        assert_eq!(tab.count_panes(), Some(2));
-        let tabs = tab.pane_stack_tabs(1);
-        assert_eq!(tabs.len(), 2);
-        assert_eq!(tabs[0].pane_id, 1);
-        assert_eq!(tabs[1].pane_id, 3);
-        assert!(tabs[1].is_active);
-        assert_eq!(tab.get_active_pane().unwrap().pane_id(), 3);
+    #[test]
+    fn reordering_stack_does_not_focus_or_resize_another_split() {
+        let _mux = install_mux();
+        let size = test_size();
+        let tab = Tab::new(&size);
+        tab.assign_pane(&FakePane::new(1, size));
+        let split = tab.compute_split_size(0, SplitRequest::default()).unwrap();
+        tab.split_and_insert(0, SplitRequest::default(), FakePane::new(9, split.second))
+            .unwrap();
+        tab.add_pane_to_stack(1, FakePane::new(2, split.first))
+            .unwrap();
+        tab.add_pane_to_stack(1, FakePane::new(3, split.first))
+            .unwrap();
+        tab.activate_pane_in_stack(9).unwrap();
+        let frames = || {
+            tab.iter_panes()
+                .iter()
+                .map(|p| (p.pane.pane_id(), p.left, p.top, p.width, p.height, p.pane_stack_id))
+                .collect::<Vec<_>>()
+        };
+        let before = frames();
+        tab.move_pane_to_stack(3, 1).unwrap();
+        assert_eq!(
+            tab.pane_stack_tabs(1)
+                .iter()
+                .map(|p| p.pane_id)
+                .collect::<Vec<_>>(),
+            vec![3, 1, 2]
+        );
+        assert_eq!(frames(), before);
+        assert_eq!(tab.get_active_pane().unwrap().pane_id(), 9);
     }
 
     #[test]

@@ -4057,6 +4057,8 @@ impl Mux {
     }
 
     /// Move an existing pane into another pane stack in the same tab.
+    /// Within one stack, insert it at the target pane's current index,
+    /// shifting the intervening panes and preserving the active pane.
     /// The domain owns the mutation so proxy domains can update their
     /// authoritative server before the next resync.
     pub async fn move_pane_to_stack(

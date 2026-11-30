@@ -1655,6 +1655,7 @@ pub(crate) enum PaneDropZone {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PaneDropKind {
     MoveIntoStack,
+    Reorder,
     Swap,
     Split,
 }
@@ -1720,7 +1721,7 @@ impl PaneDropPreviewAnim {
     }
 }
 
-/// A level-2 pane tab being dragged toward another pane to move or split.
+/// A level-2 pane tab being dragged to reorder, move, or split.
 #[derive(Clone, Debug)]
 pub(crate) struct PaneTabDragState {
     pub pane_id: PaneId,
@@ -1730,6 +1731,7 @@ pub(crate) struct PaneTabDragState {
     pub current: ::window::Point,
     pub active: bool,
     pub target: Option<PaneTabDropTarget>,
+    pub autoscroll_scheduled: bool,
 }
 
 /// Split the target pane into a hit grid: an inner box maps to "trade
@@ -1767,8 +1769,8 @@ pub(crate) fn zone_split_request(zone: PaneDropZone) -> SplitRequest {
 }
 
 /// Decide what dropping onto `zone` would do, or None when the drop is a
-/// no-op (moving a pane onto the stack it is already in or swapping it with
-/// that stack, or splitting a single-pane stack against itself).
+/// no-op (swapping within the same stack, or moving/splitting a singleton
+/// stack against itself).
 pub(crate) fn pane_drop_action(
     zone: PaneDropZone,
     src_in_target_stack: bool,
@@ -1777,7 +1779,7 @@ pub(crate) fn pane_drop_action(
     match zone {
         PaneDropZone::Bar => {
             if src_in_target_stack {
-                None
+                (target_stack_len > 1).then_some(PaneDropKind::Reorder)
             } else {
                 Some(PaneDropKind::MoveIntoStack)
             }
@@ -1797,6 +1799,28 @@ pub(crate) fn pane_drop_action(
             }
         }
     }
+}
+
+/// The original target index and insertion marker offset for a stack reorder.
+fn pane_stack_reorder_target(
+    source_index: usize,
+    pane_count: usize,
+    pointer_x: f32,
+    tab_width: f32,
+    gap: f32,
+) -> Option<(usize, f32)> {
+    if pane_count <= 1 || source_index >= pane_count || tab_width <= 0.0 {
+        return None;
+    }
+    let step = tab_width + gap;
+    let slot = (((pointer_x + tab_width / 2.0 + gap) / step).floor() as usize).min(pane_count);
+    let target_index = slot.saturating_sub(usize::from(slot > source_index));
+    if target_index == source_index {
+        return None;
+    }
+    let total_width = pane_count as f32 * step - gap;
+    let marker = (slot as f32 * step - gap / 2.0).clamp(0.0, total_width);
+    Some((target_index, marker))
 }
 
 #[cfg(test)]
@@ -2044,8 +2068,11 @@ mod pane_drop_tests {
 
     #[test]
     fn drop_action_table() {
-        // Moving into a stack the pane already lives in is a no-op
-        assert_eq!(pane_drop_action(PaneDropZone::Bar, true, 2), None);
+        assert_eq!(
+            pane_drop_action(PaneDropZone::Bar, true, 2),
+            Some(PaneDropKind::Reorder)
+        );
+        assert_eq!(pane_drop_action(PaneDropZone::Bar, true, 1), None);
         assert_eq!(
             pane_drop_action(PaneDropZone::Bar, false, 1),
             Some(PaneDropKind::MoveIntoStack)
@@ -2071,6 +2098,34 @@ mod pane_drop_tests {
         ] {
             assert_eq!(pane_drop_action(zone, false, 1), Some(PaneDropKind::Split));
         }
+    }
+
+    #[test]
+    fn stack_reorder_uses_insertion_gaps_in_both_directions() {
+        // Eighth entry before the second; the pointer is in the second tab's left half.
+        assert_eq!(
+            pane_stack_reorder_target(7, 8, 114.0, 100.0, 4.0),
+            Some((1, 102.0))
+        );
+        assert_eq!(
+            pane_stack_reorder_target(7, 8, 0.0, 100.0, 4.0),
+            Some((0, 0.0))
+        );
+        // First to last, and first just after the second.
+        assert_eq!(
+            pane_stack_reorder_target(0, 8, 900.0, 100.0, 4.0),
+            Some((7, 828.0))
+        );
+        assert_eq!(
+            pane_stack_reorder_target(0, 8, 170.0, 100.0, 4.0),
+            Some((1, 206.0))
+        );
+        // Both gaps adjoining the source keep the current order.
+        assert_eq!(pane_stack_reorder_target(3, 8, 340.0, 100.0, 4.0), None);
+        assert_eq!(pane_stack_reorder_target(3, 8, 380.0, 100.0, 4.0), None);
+        assert_eq!(pane_stack_reorder_target(0, 1, 20.0, 100.0, 4.0), None);
+        assert_eq!(pane_stack_reorder_target(8, 8, 20.0, 100.0, 4.0), None);
+        assert_eq!(pane_stack_reorder_target(0, 8, 20.0, 0.0, 4.0), None);
     }
 }
 

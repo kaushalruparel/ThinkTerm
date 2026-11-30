@@ -1492,6 +1492,9 @@ pub struct ActivatePaneInStack {
 }
 
 /// Move an existing pane into the stack containing `target_pane_id`.
+/// In the same stack, insert at the target pane's current index and keep
+/// the active pane. The request shape is unchanged; older servers reject
+/// same-stack moves rather than applying an incorrect order.
 /// Both ids are in the mux server's pane-id space. Responds with
 /// UnitResponse.
 #[derive(Deserialize, Serialize, PartialEq, Debug)]

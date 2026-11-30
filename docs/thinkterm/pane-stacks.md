@@ -70,3 +70,23 @@ The `PANES` flag can be combined with existing launcher flags such as `TABS`.
 `ActivatePaneById(id)` focuses a specific pane in the current window and is
 the action the picker uses. Pane IDs belong to the running mux session and may
 change after a restart.
+
+## Reorder panes with the mouse
+
+Drag a pane's tab along its stack's tab bar. A vertical insertion marker shows
+where it will land. Dropping the eighth pane before the second moves it into
+second place and shifts the intervening panes right. Dropping beside its current
+position leaves the order unchanged.
+
+Hold the dragged tab near either edge of a scrolling strip to reach hidden
+positions. Reordering also works while the stack is zoomed and preserves the
+active pane. The new order is saved with the layout and used by the cycling
+shortcuts and pane search.
+
+Moves onto a different stack's bar still join that stack; drops into a pane's
+body retain the existing swap/split behavior. A zoomed stack accepts reordering
+only. Collapsed stacks and tmux-domain panes cannot be dragged.
+
+For a remote mux session, its server must also include this change. Older
+servers reject same-stack moves, after which the client restores the server's
+order.
