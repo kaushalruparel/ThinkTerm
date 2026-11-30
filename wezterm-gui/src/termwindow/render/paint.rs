@@ -3998,7 +3998,7 @@ impl crate::TermWindow {
     }
 
     /// Translucent preview of where a dragged level-2 pane tab would land
-    /// (its tab bar = move into its stack, full pane = swap with it, half
+    /// (insertion line = reorder, tab bar = join, full pane = swap, half
     /// pane = split), plus the tab itself, following the pointer. Registers
     /// no UIItem (hit-transparent).
     fn paint_pane_tab_drag_overlay(&mut self) -> anyhow::Result<()> {

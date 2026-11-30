@@ -202,6 +202,8 @@ pub trait Domain: Downcast + Send + Sync {
     /// Move an existing pane into the stack containing `target_pane_id`.
     /// The default implementation mutates the local mux tree. Proxy domains
     /// override this so the authoritative remote tree is changed as well.
+    /// Within one stack, move to the target pane's current index without
+    /// changing focus; between stacks, append to and activate in the target.
     async fn move_pane_to_stack(
         &self,
         src_pane_id: PaneId,
