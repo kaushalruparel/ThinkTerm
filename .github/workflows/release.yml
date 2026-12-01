@@ -774,7 +774,7 @@ jobs:
           EOF
           dnf install -y \
             ca-certificates curl git binutils \
-            gcc gcc-c++ make cmake perl-interpreter perl-IPC-Cmd \
+            gcc gcc-c++ make cmake perl-interpreter perl-IPC-Cmd perl-Time-Piece \
             python3 pkgconf-pkg-config \
             openssl-devel fontconfig-devel cairo-devel freetype-devel harfbuzz-devel libxcb-devel \
             tar gzip
