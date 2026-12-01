@@ -3853,6 +3853,7 @@ impl super::TermWindow {
             return;
         };
         let mut target = None;
+        let mut over_source_stack_bar = false;
         let mux = Mux::get();
         if let Some(tab) = mux.get_active_tab_for_window(self.mux_window_id) {
             let x = pointer.x as f32;
@@ -3886,6 +3887,7 @@ impl super::TermWindow {
                 } else {
                     pane_drop_zone(fx, fy)
                 };
+                over_source_stack_bar |= src_in_target_stack && zone == PaneDropZone::Bar;
                 let Some(kind) = pane_drop_action(zone, src_in_target_stack, stack_tabs.len())
                 else {
                     break;
@@ -4004,7 +4006,18 @@ impl super::TermWindow {
             }
         }
         if let Some(state) = self.pane_tab_drag.as_mut() {
-            state.target = target;
+            // Once the drag has crossed an insertion gap, moving off the
+            // stack bar must not discard that drop target. The release event
+            // recomputes the target too, and often arrives outside the bar.
+            if target.is_some()
+                || over_source_stack_bar
+                || !state
+                    .target
+                    .as_ref()
+                    .is_some_and(|target| target.kind == PaneDropKind::Reorder)
+            {
+                state.target = target;
+            }
         }
     }
 
