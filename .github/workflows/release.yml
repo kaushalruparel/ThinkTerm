@@ -753,6 +753,22 @@ jobs:
       - name: Install server build dependencies
         shell: bash
         run: |
+          rpm --import https://dl.rockylinux.org/pub/rocky/RPM-GPG-KEY-rockyofficial
+          cat > /etc/yum.repos.d/rocky8-build-deps.repo <<'EOF'
+          [rocky8-baseos]
+          name=Rocky Linux 8.10 BaseOS (build dependencies)
+          baseurl=https://dl.rockylinux.org/pub/rocky/8.10/BaseOS/$basearch/os/
+          enabled=1
+          gpgcheck=1
+          gpgkey=https://dl.rockylinux.org/pub/rocky/RPM-GPG-KEY-rockyofficial
+
+          [rocky8-appstream]
+          name=Rocky Linux 8.10 AppStream (build dependencies)
+          baseurl=https://dl.rockylinux.org/pub/rocky/8.10/AppStream/$basearch/os/
+          enabled=1
+          gpgcheck=1
+          gpgkey=https://dl.rockylinux.org/pub/rocky/RPM-GPG-KEY-rockyofficial
+          EOF
           dnf install -y \
             ca-certificates curl git binutils \
             gcc gcc-c++ make cmake perl-interpreter python3 pkgconf-pkg-config \
