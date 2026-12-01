@@ -64,6 +64,10 @@ on:
         description: Linux arm64 (deb + rpm + AppImage + tarballs)
         type: boolean
         default: true
+      rhel8_server_x86_64:
+        description: RHEL 8 compatible server binaries (artifact only)
+        type: boolean
+        default: false
       android_arm64:
         description: Android arm64 (APK)
         type: boolean
@@ -204,6 +208,7 @@ jobs:
   web:
     name: web bundle
     needs: prepare
+    if: inputs.macos_arm64 || inputs.macos_x86_64 || inputs.windows_x86_64 || inputs.windows_arm64 || inputs.linux_x86_64 || inputs.linux_arm64 || inputs.android_arm64
     runs-on: ubuntu-latest
     timeout-minutes: 30
 
@@ -732,6 +737,87 @@ jobs:
             thinkterm-*.rpm
             ThinkTerm-*.AppImage
             ThinkTerm-*.AppImage.zsync
+          if-no-files-found: error
+          retention-days: 3
+
+  rhel8-server:
+    name: RHEL 8 server x86_64
+    if: inputs.rhel8_server_x86_64
+    runs-on: ubuntu-latest
+    container: registry.access.redhat.com/ubi8/ubi:8.10
+    timeout-minutes: 90
+    permissions:
+      contents: read
+
+    steps:
+      - name: Install server build dependencies
+        shell: bash
+        run: |
+          dnf install -y \
+            ca-certificates curl git binutils \
+            gcc gcc-c++ make cmake perl-interpreter python3 pkgconf-pkg-config \
+            openssl-devel fontconfig-devel cairo-devel freetype-devel harfbuzz-devel libxcb-devel \
+            tar gzip
+
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      - name: Allow git to read the workspace
+        shell: bash
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      - name: Check submodules
+        shell: bash
+        run: bash ci/check-submodules.sh
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87
+        with:
+          toolchain: stable
+
+      - name: Build server binaries
+        shell: bash
+        run: |
+          cargo build --release \
+            -p wezterm \
+            -p wezterm-mux-server \
+            -p thinkterm-plugin-server \
+            -p thinkterm-tailnet-node \
+            -p strip-ansi-escapes \
+            --features wezterm-mux-server/vendored-openssl
+
+      - name: Check RHEL 8 glibc compatibility
+        shell: bash
+        run: bash ci/check-glibc.sh target/release rhel8-server
+
+      - name: Package server binaries
+        shell: bash
+        run: |
+          set -euo pipefail
+          staging=$(mktemp -d)
+          trap 'rm -rf "$staging"' EXIT
+          mkdir -p "$staging/bin"
+          install -m 0755 \
+            target/release/thinkterm \
+            target/release/wezterm \
+            target/release/thinkterm-mux-server \
+            target/release/thinkterm-plugin-server \
+            target/release/thinkterm-tailnet \
+            target/release/strip-ansi-escapes \
+            "$staging/bin/"
+          archive="thinkterm-server-rhel8-x86_64-${GITHUB_SHA:0:12}.tar.gz"
+          tar -C "$staging" -czf "$archive" bin
+          sha256sum "$archive" > "$archive.sha256"
+
+      - name: Upload server artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: thinkterm-server-rhel8-x86_64
+          path: |
+            thinkterm-server-rhel8-x86_64-*.tar.gz
+            thinkterm-server-rhel8-x86_64-*.tar.gz.sha256
           if-no-files-found: error
           retention-days: 3
 

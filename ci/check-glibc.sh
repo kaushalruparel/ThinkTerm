@@ -9,14 +9,15 @@
 #
 #   ci/check-glibc.sh target/release              the Ubuntu 22.04 leg
 #   ci/check-glibc.sh target/release old-server   the Ubuntu 20.04 leg
+#   ci/check-glibc.sh target/release rhel8-server the RHEL 8 server build
 
 set -eu
 
-dir=${1:?usage: ci/check-glibc.sh <directory of the built binaries> [old-server]}
+dir=${1:?usage: ci/check-glibc.sh <directory of the built binaries> [old-server|rhel8-server]}
 mode=${2:-}
 case "$mode" in
-  "" | old-server) ;;
-  *) echo "unknown mode '$mode'; the only one is old-server" >&2; exit 2 ;;
+  "" | old-server | rhel8-server) ;;
+  *) echo "unknown mode '$mode'; expected old-server or rhel8-server" >&2; exit 2 ;;
 esac
 script="$(dirname "$0")/../install.sh"
 
@@ -34,17 +35,17 @@ fi
 status=0
 
 check() {
-  local bin=$1 floor=$2 need
+  local bin=$1 floor=$2 label=${3:-install.sh} need
   need=$(objdump -T "$dir/$bin" | grep -oE 'GLIBC_[0-9]+\.[0-9]+' \
     | sed 's/^GLIBC_//' | sort -V | tail -n1)
   if [ -z "$need" ]; then
     echo "$bin: no glibc symbol versions found" >&2
     status=1
   elif [ "$(printf '%s\n%s\n' "$need" "$floor" | sort -V | tail -n1)" != "$floor" ]; then
-    echo "$bin needs glibc $need, but install.sh lets hosts with $floor install it" >&2
+    echo "$bin needs glibc $need, above the $label floor of $floor" >&2
     status=1
   else
-    echo "$bin: glibc $need (install.sh: $floor)"
+    echo "$bin: glibc $need ($label floor: $floor)"
   fi
 }
 
@@ -58,6 +59,15 @@ if [ "$mode" = old-server ]; then
     check "$bin" "$server"
     if objdump -p "$dir/$bin" | grep -qE 'NEEDED +lib(ssl|crypto)\.so'; then
       echo "$bin links the host's OpenSSL; the old-glibc server has to carry its own" >&2
+      status=1
+    fi
+  done
+elif [ "$mode" = rhel8-server ]; then
+  # RHEL 8 ships glibc 2.28; keep this artifact within that ABI floor.
+  for bin in $servers; do
+    check "$bin" 2.28 "RHEL 8"
+    if objdump -p "$dir/$bin" | grep -qE 'NEEDED +lib(ssl|crypto)\.so'; then
+      echo "$bin links the host's OpenSSL; the server artifact must carry its own" >&2
       status=1
     fi
   done
