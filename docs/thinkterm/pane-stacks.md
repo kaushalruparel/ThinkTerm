@@ -6,6 +6,8 @@ These shortcuts apply to the native desktop client:
 | --- | --- |
 | Ctrl+Alt+PageUp | Previous pane in the focused stack |
 | Ctrl+Alt+PageDown | Next pane in the focused stack |
+| Ctrl+Shift+Alt+PageUp | Move the focused pane tab one place left |
+| Ctrl+Shift+Alt+PageDown | Move the focused pane tab one place right |
 | Ctrl+Alt+P | Search pane names across tabs |
 
 Cycling follows the second-level tab bar's order and wraps at either end.
@@ -14,7 +16,9 @@ zoom, and does nothing for a stack with one pane. Ctrl+PageUp/PageDown still
 switches top-level tabs; Ctrl+Shift+PageUp/PageDown still reorders them.
 
 The command palette and Settings > Keymap list "Activate previous pane in
-stack", "Activate next pane in stack", and "Search panes across tabs".
+stack", "Activate next pane in stack", "Move pane tab one place to the
+left", "Move pane tab one place to the right", and "Search panes across
+tabs".
 
 ## Configure in thinkterm.lua
 
@@ -29,6 +33,8 @@ local config = wezterm.config_builder()
 config.keys = {
   { key = 'PageUp', mods = 'CTRL|ALT', action = act.ActivatePaneInStackRelative(-1) },
   { key = 'PageDown', mods = 'CTRL|ALT', action = act.ActivatePaneInStackRelative(1) },
+  { key = 'PageUp', mods = 'CTRL|SHIFT|ALT', action = act.MovePaneInStackRelative(-1) },
+  { key = 'PageDown', mods = 'CTRL|SHIFT|ALT', action = act.MovePaneInStackRelative(1) },
   { key = 'p', mods = 'CTRL|ALT', action = act.ShowPaneNavigator },
 }
 
@@ -41,6 +47,18 @@ overrides file bindings for the same key combination.
 
 `ActivatePaneInStackRelative(offset)` accepts any signed offset. Zero and
 offsets that return to the current pane have no effect.
+
+## Move pane tabs with the keyboard
+
+`MovePaneInStackRelative(offset)` moves the focused pane tab by a signed
+offset within its stack. Movement stops at either end. Reordering keeps the
+focused pane and zoom state. A one-pane stack and an offset of zero do nothing.
+The default shortcuts are Ctrl+Shift+Alt+PageUp and Ctrl+Shift+Alt+PageDown.
+
+Dragging a pane tab to another stack's bar still moves it into that stack;
+drops onto a pane body still swap or split. Collapsed stacks and tmux-domain
+panes cannot be dragged. A remote mux server must support same-stack pane moves
+for keyboard reordering; older servers reject the request and keep the old order.
 
 ## Search pane names across tabs
 
@@ -70,23 +88,3 @@ The `PANES` flag can be combined with existing launcher flags such as `TABS`.
 `ActivatePaneById(id)` focuses a specific pane in the current window and is
 the action the picker uses. Pane IDs belong to the running mux session and may
 change after a restart.
-
-## Reorder panes with the mouse
-
-Drag a pane's tab along its stack's tab bar. A vertical insertion marker shows
-where it will land. Dropping the eighth pane before the second moves it into
-second place and shifts the intervening panes right. Dropping beside its current
-position leaves the order unchanged.
-
-Hold the dragged tab near either edge of a scrolling strip to reach hidden
-positions. Reordering also works while the stack is zoomed and preserves the
-active pane. The new order is saved with the layout and used by the cycling
-shortcuts and pane search.
-
-Moves onto a different stack's bar still join that stack; drops into a pane's
-body retain the existing swap/split behavior. A zoomed stack accepts reordering
-only. Collapsed stacks and tmux-domain panes cannot be dragged.
-
-For a remote mux session, its server must also include this change. Older
-servers reject same-stack moves, after which the client restores the server's
-order.

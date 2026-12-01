@@ -1655,7 +1655,6 @@ pub(crate) enum PaneDropZone {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PaneDropKind {
     MoveIntoStack,
-    Reorder,
     Swap,
     Split,
 }
@@ -1721,7 +1720,7 @@ impl PaneDropPreviewAnim {
     }
 }
 
-/// A level-2 pane tab being dragged to reorder, move, or split.
+/// A level-2 pane tab being dragged toward another pane to move or split.
 #[derive(Clone, Debug)]
 pub(crate) struct PaneTabDragState {
     pub pane_id: PaneId,
@@ -1731,7 +1730,6 @@ pub(crate) struct PaneTabDragState {
     pub current: ::window::Point,
     pub active: bool,
     pub target: Option<PaneTabDropTarget>,
-    pub autoscroll_scheduled: bool,
 }
 
 /// Split the target pane into a hit grid: an inner box maps to "trade
@@ -1769,8 +1767,8 @@ pub(crate) fn zone_split_request(zone: PaneDropZone) -> SplitRequest {
 }
 
 /// Decide what dropping onto `zone` would do, or None when the drop is a
-/// no-op (swapping within the same stack, or moving/splitting a singleton
-/// stack against itself).
+/// no-op (moving into its existing stack or swapping within that stack, or
+/// splitting a singleton stack against itself).
 pub(crate) fn pane_drop_action(
     zone: PaneDropZone,
     src_in_target_stack: bool,
@@ -1779,7 +1777,7 @@ pub(crate) fn pane_drop_action(
     match zone {
         PaneDropZone::Bar => {
             if src_in_target_stack {
-                (target_stack_len > 1).then_some(PaneDropKind::Reorder)
+                None
             } else {
                 Some(PaneDropKind::MoveIntoStack)
             }
@@ -1799,28 +1797,6 @@ pub(crate) fn pane_drop_action(
             }
         }
     }
-}
-
-/// The original target index and insertion marker offset for a stack reorder.
-fn pane_stack_reorder_target(
-    source_index: usize,
-    pane_count: usize,
-    pointer_x: f32,
-    tab_width: f32,
-    gap: f32,
-) -> Option<(usize, f32)> {
-    if pane_count <= 1 || source_index >= pane_count || tab_width <= 0.0 {
-        return None;
-    }
-    let step = tab_width + gap;
-    let slot = (((pointer_x + tab_width / 2.0 + gap) / step).floor() as usize).min(pane_count);
-    let target_index = slot.saturating_sub(usize::from(slot > source_index));
-    if target_index == source_index {
-        return None;
-    }
-    let total_width = pane_count as f32 * step - gap;
-    let marker = (slot as f32 * step - gap / 2.0).clamp(0.0, total_width);
-    Some((target_index, marker))
 }
 
 #[cfg(test)]
@@ -2068,10 +2044,7 @@ mod pane_drop_tests {
 
     #[test]
     fn drop_action_table() {
-        assert_eq!(
-            pane_drop_action(PaneDropZone::Bar, true, 2),
-            Some(PaneDropKind::Reorder)
-        );
+        assert_eq!(pane_drop_action(PaneDropZone::Bar, true, 2), None);
         assert_eq!(pane_drop_action(PaneDropZone::Bar, true, 1), None);
         assert_eq!(
             pane_drop_action(PaneDropZone::Bar, false, 1),
@@ -2100,33 +2073,6 @@ mod pane_drop_tests {
         }
     }
 
-    #[test]
-    fn stack_reorder_uses_insertion_gaps_in_both_directions() {
-        // Eighth entry before the second; the pointer is in the second tab's left half.
-        assert_eq!(
-            pane_stack_reorder_target(7, 8, 114.0, 100.0, 4.0),
-            Some((1, 102.0))
-        );
-        assert_eq!(
-            pane_stack_reorder_target(7, 8, 0.0, 100.0, 4.0),
-            Some((0, 0.0))
-        );
-        // First to last, and first just after the second.
-        assert_eq!(
-            pane_stack_reorder_target(0, 8, 900.0, 100.0, 4.0),
-            Some((7, 828.0))
-        );
-        assert_eq!(
-            pane_stack_reorder_target(0, 8, 170.0, 100.0, 4.0),
-            Some((1, 206.0))
-        );
-        // Both gaps adjoining the source keep the current order.
-        assert_eq!(pane_stack_reorder_target(3, 8, 340.0, 100.0, 4.0), None);
-        assert_eq!(pane_stack_reorder_target(3, 8, 380.0, 100.0, 4.0), None);
-        assert_eq!(pane_stack_reorder_target(0, 1, 20.0, 100.0, 4.0), None);
-        assert_eq!(pane_stack_reorder_target(8, 8, 20.0, 100.0, 4.0), None);
-        assert_eq!(pane_stack_reorder_target(0, 8, 20.0, 0.0, 4.0), None);
-    }
 }
 
 #[derive(Clone, Debug)]
@@ -12601,6 +12547,62 @@ impl TermWindow {
         self.move_tab(tab)
     }
 
+    fn move_pane_in_stack_relative(&mut self, delta: isize) -> anyhow::Result<()> {
+        let mux = Mux::get();
+        let Some(tab) = mux.get_active_tab_for_window(self.mux_window_id) else {
+            return Ok(());
+        };
+        let tab_id = tab.tab_id();
+        if self.tab_state(tab_id).overlay.is_some() || self.frontend_layout_locked() {
+            return Ok(());
+        }
+        let Some(active_pane) = tab.get_active_pane() else {
+            return Ok(());
+        };
+        let stack_tabs = tab.pane_stack_tabs(active_pane.pane_id());
+        let Some(source_index) = stack_tabs
+            .iter()
+            .position(|entry| entry.pane_id == active_pane.pane_id())
+        else {
+            return Ok(());
+        };
+        let target_index = (source_index as i128 + delta as i128)
+            .clamp(0, stack_tabs.len().saturating_sub(1) as i128)
+            as usize;
+        if source_index == target_index {
+            return Ok(());
+        }
+
+        let source_pane_id = active_pane.pane_id();
+        let target_pane_id = stack_tabs[target_index].pane_id;
+        let workspace = self.current_mux_workspace();
+        let window = GuiWin::new(self);
+        promise::spawn::spawn(async move {
+            match Mux::get()
+                .move_pane_to_stack(source_pane_id, target_pane_id)
+                .await
+            {
+                Ok(_) => {
+                    window.window.notify(TermWindowNotif::Apply(Box::new(
+                        move |term_window| {
+                            if term_window.current_mux_workspace() == workspace {
+                                term_window
+                                    .persist_workspace_layout_after_mutation("pane tab reordered");
+                            }
+                            term_window.update_title();
+                            if let Some(window) = term_window.window.as_ref() {
+                                window.invalidate();
+                            }
+                        },
+                    )));
+                }
+                Err(err) => log::error!("pane tab reorder failed: {err:#}"),
+            }
+        })
+        .detach();
+        Ok(())
+    }
+
     pub fn perform_key_assignment(
         &mut self,
         pane: &Arc<dyn Pane>,
@@ -13319,6 +13321,7 @@ impl TermWindow {
                     }
                 }
             }
+            MovePaneInStackRelative(delta) => self.move_pane_in_stack_relative(*delta)?,
             ActivatePaneByIndex(index) => {
                 if self.frontend_layout_locked() {
                     return Ok(PerformAssignmentResult::Handled);

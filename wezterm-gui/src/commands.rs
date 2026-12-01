@@ -1626,6 +1626,44 @@ pub fn derive_command_from_key_assignment(action: &KeyAssignment) -> Option<Comm
             menubar: &["Window", "Select Pane"],
             icon: None,
         },
+        MovePaneInStackRelative(-1) => CommandDef {
+            brief: "Move pane tab one place to the left".into(),
+            doc: "Moves the focused pane tab one place to the left within its stack".into(),
+            keys: vec![(
+                Modifiers::CTRL | Modifiers::SHIFT | Modifiers::ALT,
+                "PageUp".into(),
+            )],
+            args: &[ArgType::ActivePane],
+            menubar: &["Window", "Move Pane Tab"],
+            icon: Some("fa_long_arrow_left"),
+        },
+        MovePaneInStackRelative(1) => CommandDef {
+            brief: "Move pane tab one place to the right".into(),
+            doc: "Moves the focused pane tab one place to the right within its stack".into(),
+            keys: vec![(
+                Modifiers::CTRL | Modifiers::SHIFT | Modifiers::ALT,
+                "PageDown".into(),
+            )],
+            args: &[ArgType::ActivePane],
+            menubar: &["Window", "Move Pane Tab"],
+            icon: Some("fa_long_arrow_right"),
+        },
+        MovePaneInStackRelative(delta) => {
+            let direction = if *delta < 0 { "left" } else { "right" };
+            let amount = delta.unsigned_abs();
+            CommandDef {
+                brief: format!("Move pane tab {amount} place(s) to the {direction}").into(),
+                doc: format!(
+                    "Moves the focused pane tab {amount} place(s) to the {direction} \
+                     within its stack"
+                )
+                .into(),
+                keys: vec![],
+                args: &[ArgType::ActivePane],
+                menubar: &[],
+                icon: None,
+            }
+        }
         ActivatePaneByIndex(n) => {
             let n = *n;
             let ordinal = english_ordinal(n as isize);
@@ -2823,6 +2861,8 @@ fn compute_default_actions() -> Vec<KeyAssignment> {
         ActivateTabRelative(1),
         ActivatePaneInStackRelative(-1),
         ActivatePaneInStackRelative(1),
+        MovePaneInStackRelative(-1),
+        MovePaneInStackRelative(1),
         ActivateWindow(0),
         ActivateWindow(1),
         ActivateWindow(2),

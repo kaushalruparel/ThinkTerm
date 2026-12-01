@@ -604,6 +604,7 @@ pub enum KeyAssignment {
     ActivatePaneByIndex(usize),
     ActivatePaneById(usize),
     ActivatePaneInStackRelative(isize),
+    MovePaneInStackRelative(isize),
     TogglePaneZoomState,
     SetPaneZoomState(bool),
     CloseCurrentPane {

@@ -11,9 +11,9 @@ use crate::termwindow::ui::tokens::{
     WINDOW_TAB_LEADING_ACTION_BUTTON_SIZE, WINDOW_TAB_LEADING_ACTION_GAP, WINDOW_TAB_TOP_SPACER,
 };
 use crate::termwindow::{
-    pane_drop_action, pane_drop_zone, pane_stack_reorder_target, zone_split_request, GuiWin,
-    MouseCapture, PaneDropKind, PaneDropZone, PaneNavAction, PaneTabDragState, PaneTabDropTarget,
-    PositionedSplit, ScrollHit, ScrollTrack, TabWheelSurface, TermWindowNotif, UIItem, UIItemType, TMB,
+    pane_drop_action, pane_drop_zone, zone_split_request, GuiWin, MouseCapture, PaneDropKind,
+    PaneDropZone, PaneNavAction, PaneTabDragState, PaneTabDropTarget, PositionedSplit, ScrollHit,
+    ScrollTrack, TabWheelSurface, TermWindowNotif, UIItem, UIItemType, TMB,
 };
 #[cfg(target_os = "macos")]
 use ::window::ScrollPhase;
@@ -2679,7 +2679,7 @@ impl super::TermWindow {
                             .as_ref()
                             .is_some_and(|state| state.active)
                         {
-                            self.update_pane_tab_drag_target(event.coords, false);
+                            self.update_pane_tab_drag_target(event.coords);
                         }
                         if let Some(state) = self.pane_tab_drag.take() {
                             if state.active {
@@ -3788,6 +3788,10 @@ impl super::TermWindow {
         let Some(tab) = mux.get_active_tab_for_window(self.mux_window_id) else {
             return;
         };
+        // A zoomed tab shows a single pane: there is nowhere to drop.
+        if tab.get_zoomed_pane().is_some() {
+            return;
+        }
         if tab
             .pane_stack_id(pane_id)
             .is_some_and(|stack_id| self.collapsed_pane_layouts.contains_key(&stack_id))
@@ -3810,7 +3814,6 @@ impl super::TermWindow {
             current: event.coords,
             active: false,
             target: None,
-            autoscroll_scheduled: false,
         });
         self.dragging.replace((item, event));
     }
@@ -3836,7 +3839,7 @@ impl super::TermWindow {
             dragging_active = state.active;
         }
         if dragging_active {
-            self.update_pane_tab_drag_target(event.coords, true);
+            self.update_pane_tab_drag_target(event.coords);
             context.set_cursor(Some(MouseCursor::Hand));
             context.invalidate();
         }
@@ -3845,10 +3848,10 @@ impl super::TermWindow {
     }
 
     /// Hit-test the pointer against the rendered panes and record which
-    /// drop (reorder, move into its stack, swap with it, or directional split)
+    /// drop (move into its stack, swap with it, or directional split)
     /// releasing here would perform, along with the preview rectangle to
     /// paint.
-    fn update_pane_tab_drag_target(&mut self, pointer: ::window::Point, autoscroll: bool) {
+    fn update_pane_tab_drag_target(&mut self, pointer: ::window::Point) {
         let Some(src_pane_id) = self.pane_tab_drag.as_ref().map(|state| state.pane_id) else {
             return;
         };
@@ -3890,72 +3893,7 @@ impl super::TermWindow {
                 else {
                     break;
                 };
-                if tab.get_zoomed_pane().is_some() && kind != PaneDropKind::Reorder {
-                    break;
-                }
-                if kind == PaneDropKind::Reorder {
-                    let left = rect.min_x().max(0.0) as usize + self.pane_nav_tab_left_inset(&pos);
-                    let left = left as f32;
-                    let width = self.pane_nav_tab_viewport_width(&pos);
-                    let right = left + width;
-                    // Action buttons and the title-bar inset are not insertion targets.
-                    if width <= 0.0 || x < left || x >= right {
-                        break;
-                    }
-                    let gap = self.ui_px(PANE_NAV_TAB_GAP) as f32;
-                    let tab_width = self.adaptive_tab_width(stack_tabs.len(), width, gap).ceil();
-                    let total = stack_tabs.len() as f32 * (tab_width + gap) - gap;
-                    let max_scroll = (total - width).max(0.0);
-                    let mut scroll = self
-                        .pane_nav_tab_scroll_offsets
-                        .get(&pos.pane_stack_id)
-                        .copied()
-                        .unwrap_or(0.0)
-                        .clamp(0.0, max_scroll);
-                    if autoscroll {
-                        let hot = (self.ui_px(24) as f32).max(12.0).min(width / 4.0);
-                        let step = (self.ui_px(12) as f32).max(6.0);
-                        let delta = if x < left + hot {
-                            -step
-                        } else if x > right - hot {
-                            step
-                        } else {
-                            0.0
-                        };
-                        let next = (scroll + delta).clamp(0.0, max_scroll);
-                        if (next - scroll).abs() > f32::EPSILON {
-                            scroll = next;
-                            self.pane_nav_tab_scroll_offsets
-                                .insert(pos.pane_stack_id, scroll);
-                            self.pane_nav_tab_scroll_targets
-                                .insert(pos.pane_stack_id, scroll);
-                            self.schedule_pane_tab_drag_autoscroll_tick();
-                        }
-                    }
-                    let Some(source_index) = stack_tabs
-                        .iter()
-                        .position(|entry| entry.pane_id == src_pane_id)
-                    else {
-                        break;
-                    };
-                    let Some((target_index, marker)) = pane_stack_reorder_target(
-                        source_index,
-                        stack_tabs.len(),
-                        x - left + scroll,
-                        tab_width,
-                        gap,
-                    ) else {
-                        break;
-                    };
-                    let marker_width = (self.ui_px(3) as f32).max(2.0).min(width);
-                    let marker_x = (left + marker - scroll - marker_width / 2.0)
-                        .clamp(left, right - marker_width);
-                    target = Some(PaneTabDropTarget {
-                        target_pane_id: stack_tabs[target_index].pane_id,
-                        zone,
-                        kind,
-                        rect: euclid::rect(marker_x, rect.min_y(), marker_width, nav_bar_h),
-                    });
+                if tab.get_zoomed_pane().is_some() {
                     break;
                 }
                 let preview = match zone {
@@ -4008,35 +3946,6 @@ impl super::TermWindow {
         }
     }
 
-    fn schedule_pane_tab_drag_autoscroll_tick(&mut self) {
-        let Some(state) = self.pane_tab_drag.as_mut() else {
-            return;
-        };
-        if state.autoscroll_scheduled {
-            return;
-        }
-        state.autoscroll_scheduled = true;
-        let Some(window) = self.window.as_ref().cloned() else {
-            return;
-        };
-        promise::spawn::spawn(async move {
-            smol::Timer::after(Duration::from_millis(40)).await;
-            window.notify(TermWindowNotif::Apply(Box::new(move |term_window| {
-                let Some(state) = term_window.pane_tab_drag.as_mut() else {
-                    return;
-                };
-                state.autoscroll_scheduled = false;
-                if !state.active {
-                    return;
-                }
-                let pointer = state.current;
-                term_window.update_pane_tab_drag_target(pointer, true);
-                term_window.invalidate_window();
-            })));
-        })
-        .detach();
-    }
-
     fn drop_pane_tab_drag(&mut self, state: PaneTabDragState) {
         // Back to its place, or, once the move below goes through, on to
         // the new one.
@@ -4058,7 +3967,7 @@ impl super::TermWindow {
         };
         // Re-validate against the live tree: the target was computed on a
         // prior frame and panes may have closed or collapsed since.
-        if tab.get_zoomed_pane().is_some() && target.kind != PaneDropKind::Reorder {
+        if tab.get_zoomed_pane().is_some() {
             return;
         }
         if tab.pane_index_for_pane(src_pane_id).is_none()
@@ -4074,13 +3983,7 @@ impl super::TermWindow {
         }
 
         match target.kind {
-            PaneDropKind::MoveIntoStack | PaneDropKind::Reorder => {
-                let reorder = target.kind == PaneDropKind::Reorder;
-                if reorder
-                    && tab.pane_stack_id(src_pane_id) != tab.pane_stack_id(target.target_pane_id)
-                {
-                    return;
-                }
+            PaneDropKind::MoveIntoStack => {
                 let target_pane_id = target.target_pane_id;
                 let dest_tab_id = tab.tab_id();
                 let workspace = self.current_mux_workspace();
@@ -4093,13 +3996,11 @@ impl super::TermWindow {
                         Ok(moved) => {
                             window.window.notify(TermWindowNotif::Apply(Box::new(
                                 move |term_window| {
-                                    if !reorder {
-                                        if let Some(tab) = Mux::get().get_tab(dest_tab_id) {
-                                            tab.set_active_pane(&moved);
-                                        }
-                                        if term_window.active_tab_is(dest_tab_id) {
-                                            term_window.sync_active_tab_geometry_now();
-                                        }
+                                    if let Some(tab) = Mux::get().get_tab(dest_tab_id) {
+                                        tab.set_active_pane(&moved);
+                                    }
+                                    if term_window.active_tab_is(dest_tab_id) {
+                                        term_window.sync_active_tab_geometry_now();
                                     }
                                     if term_window.current_mux_workspace() == workspace {
                                         term_window.persist_workspace_layout_after_mutation(
