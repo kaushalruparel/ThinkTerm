@@ -85,8 +85,6 @@ concurrency:
 
 env:
   CARGO_INCREMENTAL: '0'
-  # Container jobs run as root; match the passwd entry so rustup accepts HOME.
-  HOME: /root
 
 jobs:
   # Resolves one build plan for every downstream job. Computing the version
@@ -750,6 +748,9 @@ jobs:
     timeout-minutes: 90
     permissions:
       contents: read
+    env:
+      CARGO_HOME: /root/.cargo
+      RUSTUP_HOME: /root/.rustup
 
     steps:
       - name: Install server build dependencies
@@ -773,7 +774,7 @@ jobs:
           EOF
           dnf install -y \
             ca-certificates curl git binutils \
-            gcc gcc-c++ make cmake perl-interpreter perl-IPC-Cmd perl-FindBin perl-File-Compare \
+            gcc gcc-c++ make cmake perl-interpreter perl-IPC-Cmd \
             python3 pkgconf-pkg-config \
             openssl-devel fontconfig-devel cairo-devel freetype-devel harfbuzz-devel libxcb-devel \
             tar gzip
@@ -793,6 +794,9 @@ jobs:
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87
+        env:
+          # Container jobs run as root; match the passwd entry so rustup accepts HOME.
+          HOME: /root
         with:
           toolchain: stable
 
